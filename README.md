@@ -1,2 +1,63 @@
-# n8nMonitor
-A lightweight React dashboard for monitoring n8n workflow logs in real time via internal Data Tables. Automatic deployment to GitHub Pages.
+# ⚡ n8n Workflow Monitor Dashboard
+
+Легковесный, адаптивный и быстрый дашборд для отслеживания статуса выполнения ваших воркфлоу в n8n в реальном времени. Фронтенд написан на **React** и **Tailwind CSS**, работает полностью в браузере (без сборки и npm) и запрашивает данные напрямую из вашего инстанса n8n через Webhook.
+
+В качестве базы данных используются внутренние **n8n Data Tables**, что избавляет от необходимости поднимать внешние базы данных (PostgreSQL/Neon).
+
+---
+
+## ✨ Особенности
+* 📊 **KPI Метрики:** Общее количество запусков за 24 часа, процент ошибок (Error Rate) и средняя скорость выполнения.
+* 🔄 **Автообновление:** Поддержка live-режима с обновлением данных каждые 10 секунд.
+* 🔍 **Умные фильтры:** Быстрая сортировка по статусам: *All*, *Success*, *Error*, *Running*.
+* 🪲 **Дебаг ошибок:** Кликабельные строки со статусом `Error` разворачивают подробный лог ошибки прямо в интерфейсе.
+* 🎨 **Интерфейс:** Современный Dark Mode дизайн, адаптированный под мобильные устройства.
+
+---
+
+## 🏗 Архитектура решения
+
+┌───────────────┐          ┌─────────────────┐          ┌───────────────┐
+│  Рабочие WF   │ ───►     │ n8n Data Table  │ ───►     │ GitHub Pages  │
+│ (Логирование) │          │(execution_logs) │          │ (React UI)    │
+└───────────────┘          └─────────────────┘          └───────────────┘
+▲
+│ (GET Webhook Request)
+┌─────────────────┐
+│   API Воркфлоу  │
+└─────────────────┘
+
+1. **Сбор данных:** Ваши основные воркфлоу при завершении (или при ошибке через *Error Trigger*) записывают данные в таблицу `execution_logs`.
+2. **Отдача данных:** Отдельный воркфлоу (Webhook -> Data Table Get -> Respond to Webhook) выступает в роли API эндпоинта.
+3. **Отображение:** Этот дашборд шлет CORS-запросы к API и отрисовывает логи.
+
+---
+
+## 🛠 Настройка бэкенда в n8n
+
+Воркфлоу для отдачи логов состоит из 3 нод:
+
+1. **Webhook Node (GET):**
+   * Path: `logs`
+   * Respond: `Using 'Respond to Webhook' node`
+   * Options: `Allowed Origins (CORS) = *`
+2. **Data table Node:**
+   * Operation: `Get`
+   * Table: `execution_logs`
+   * Limit: `50`
+   * Order By: `createdAt` (Descending)
+3. **Respond to Webhook Node:**
+   * Response Source: `All Incoming Items`
+
+---
+
+## 🚀 Локальный запуск и кастомизация
+
+Если вы хотите изменить дизайн или логику:
+1. Клонируйте репозиторий.
+2. Откройте файл `index.html` в любом текстовом редакторе.
+3. Измените значение переменной `WEBHOOK_URL` на ваш URL из n8n:
+```javascript
+   const WEBHOOK_URL = "[https://your-n8n-instance.com/webhook/logs](https://your-n8n-instance.com/webhook/logs)";
+
+   Просто откройте index.html в браузере двойным кликом — сборка не требуется!
