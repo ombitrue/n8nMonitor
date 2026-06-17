@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>n8n Monitor</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+    };
+  </script>
+  <style>
+    body { background-color: #020617; } /* slate-950 */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .animate-spin { animation: spin 1s linear infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+    .animate-pulse { animation: pulse 2s cubic-bezier(.4,0,.6,1) infinite; }
+  </style>
+</head>
+<body class="dark">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+    const WEBHOOK_URL = "https://n8n-ejji.onrender.com/webhook/logs";
+
+    /* ── Lucide icon helpers ── */
+    const Icon = ({ name, size = 16, className = "" }) => {
+      const ref = useRef(null);
+      useEffect(() => {
+        if (ref.current && lucide[name]) {
+          ref.current.innerHTML = "";
+          const [tag, attrs, children] = lucide[name];
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", tag);
+          Object.entries({ ...attrs, width: size, height: size, class: className }).forEach(([k, v]) => svg.setAttribute(k, v));
+          (children || []).forEach(([ct, ca]) => {
+            const child = document.createElementNS("http://www.w3.org/2000/svg", ct);
+            Object.entries(ca).forEach(([k, v]) => child.setAttribute(k, v));
+            svg.appendChild(child);
+          });
+          ref.current.appendChild(svg);
+        }
+      }, [name, size, className]);
+      return <span ref={ref} style={{ display: "inline-flex", alignItems: "center" }} />;
+    };
+
+    /* ── Helpers ── */
+    const fmt = ms => ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(2)}s`;
+    const fmtTime = iso => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+    const STATUS = {
+      success: { label: "Success", icon: "CircleCheck",  cls: "text-emerald-400 bg-emerald-400/10" },
+      error:   { label: "Error",   icon: "XCircle",      cls: "text-red-400 bg-red-400/10" },
+      running: { label: "Running", icon: "Loader2",      cls: "text-yellow-400 bg-yellow-400/10" },
+    };
+
+    const FILTERS = ["All", "Success", "Error", "Running"];
+
+    /* ── App ── */
+    function App() {
+      const [data, setData]             = useState([]);
+      const [filter, setFilter]         = useState("All");
+      const [expanded, setExpanded]     = useState(null);
+      const [autoRefresh, setAutoRefresh] = useState(false);
+      const [lastRefresh, setLastRefresh] = useState(null);
+      const [isLoading, setIsLoading]   = useState(true);
+      const [fetchError, setFetchError] = useState(null);
+      const isFetching = useRef(false);
+
+      const refresh = useCallback(async () => {
+        if (isFetching.current) return;
+        isFetching.current = true;
+        setIsLoading(true);
+        setFetchError(null);
+        try {
+          const res = await fetch(WEBHOOK_URL, { method: "GET", mode: "cors" });
+          if (!res.ok) throw new Error(`Server responded with ${res.status} ${res.statusText}`);
+          const json = await res.json();
+          setData(json);
+          setLastRefresh(new Date());
+        } catch (err) {
+          setFetchError(err.message || "Unknown error occurred while fetching executions.");
+        } finally {
+          isFetching.current = false;
+          setIsLoading(false);
+        }
+      }, []);
+
+      useEffect(() => { refresh(); }, [refresh]);
+
+      useEffect(() => {
+        if (!autoRefresh) return;
+        const id = setInterval(() => refresh(), 10000);
+        return () => clearInterval(id);
+      }, [autoRefresh, refresh]);
+
+      const kpi = useMemo(() => {
+        const total = data.length;
+        const errors = data.filter(d => d.status === "error").length;
+        const finished = data.filter(d => d.durationMs > 0);
+        const avg = finished.length
+          ? Math.round(finished.reduce((a, b) => a + b.durationMs, 0) / finished.length) : 0;
+        return { total, errorRate: total ? ((errors / total) * 100).toFixed(1) : "0.0", avg };
+      }, [data]);
+
+      const filtered = useMemo(() =>
+        filter === "All" ? data : data.filter(d => d.status === filter.toLowerCase()),
+        [data, filter]
+      );
+
+      const toggle = id => setExpanded(p => p === id ? null : id);
+
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8" style={{ fontFamily: "system-ui, sans-serif" }}>
+
+          {/* Header */}
+          <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center gap-2">
+              <span className="text-orange-400"><Icon name="Zap" size={20} /></span>
+              <h1 className="text-lg font-semibold tracking-tight">n8n Monitor</h1>
+            </div>
+            <div className="flex items-center gap-3">
+              {lastRefresh && (
+                <span className="text-xs text-slate-500">
+                  {lastRefresh.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                </span>
+              )}
+              <button
+                onClick={() => refresh()}
+                disabled={isLoading}
+                className="p-1.5 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-100 transition-colors disabled:opacity-40"
+                title="Refresh"
+              >
+                <Icon name="RefreshCw" size={15} className={isFetching.current ? "animate-spin" : ""} />
+              </button>
+              <button
+                onClick={() => setAutoRefresh(p => !p)}
+                className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border transition-colors ${
+                  autoRefresh
+                    ? "border-orange-400/40 bg-orange-400/10 text-orange-400"
+                    : "border-slate-700 text-slate-400 hover:text-slate-100"
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full inline-block ${autoRefresh ? "bg-orange-400 animate-pulse" : "bg-slate-600"}`} />
+                Auto-refresh
+              </button>
+            </div>
+          </div>
+
+          {/* Error Banner */}
+          {fetchError && (
+            <div className="flex items-start gap-3 mb-6 p-4 bg-red-950/50 border border-red-800/60 rounded-xl text-sm text-red-300">
+              <span className="text-red-400 mt-0.5"><Icon name="AlertTriangle" size={16} /></span>
+              <div>
+                <p className="font-medium text-red-200 mb-0.5">Failed to fetch executions</p>
+                <p className="text-xs font-mono text-red-400">{fetchError}</p>
+              </div>
+            </div>
+          )}
+
+          {/* Initial Loading */}
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center py-32 gap-3 text-slate-500">
+              <span className="text-orange-400 animate-spin inline-block"><Icon name="Loader2" size={28} /></span>
+              <span className="text-sm">Fetching executions…</span>
+            </div>
+          ) : (
+            <>
+              {/* KPIs */}
+              <div className="grid grid-cols-3 gap-4 mb-8">
+                {[
+                  { label: "Total Runs (24h)", value: kpi.total },
+                  { label: "Error Rate", value: `${kpi.errorRate}%`, accent: parseFloat(kpi.errorRate) > 20 ? "text-red-400" : "text-slate-100" },
+                  { label: "Avg Duration", value: data.length ? fmt(kpi.avg) : "—" },
+                ].map(({ label, value, accent = "text-slate-100" }) => (
+                  <div key={label} className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                    <p className="text-xs text-slate-500 mb-1">{label}</p>
+                    <p className={`text-2xl font-semibold ${accent}`}>{value}</p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Filters */}
+              <div className="flex gap-1 mb-4 items-center">
+                {FILTERS.map(f => (
+                  <button
+                    key={f}
+                    onClick={() => setFilter(f)}
+                    className={`px-3 py-1 text-xs rounded-md transition-colors ${
+                      filter === f ? "bg-slate-700 text-slate-100" : "text-slate-500 hover:text-slate-300"
+                    }`}
+                  >{f}</button>
+                ))}
+                <span className="ml-auto text-xs text-slate-600">{filtered.length} executions</span>
+              </div>
+
+              {/* Table */}
+              <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                <div className="grid text-xs text-slate-500 px-4 py-2 border-b border-slate-800"
+                     style={{ gridTemplateColumns: "2fr 1fr 1fr 1fr" }}>
+                  <span>Workflow</span><span>Status</span><span>Time</span><span>Duration</span>
+                </div>
+
+                {filtered.length === 0 && (
+                  <p className="text-center text-slate-600 py-10 text-sm">No executions found.</p>
+                )}
+
+                {filtered.map(row => {
+                  const s = STATUS[row.status] ?? STATUS.running;
+                  const isExpanded = expanded === row.id;
+                  return (
+                    <div key={row.id} className="border-b border-slate-800 last:border-0">
+                      <div
+                        onClick={() => row.status === "error" && toggle(row.id)}
+                        className={`grid px-4 py-3 text-sm items-center transition-colors ${
+                          row.status === "error" ? "cursor-pointer hover:bg-slate-800/60" : ""
+                        }`}
+                        style={{ gridTemplateColumns: "2fr 1fr 1fr 1fr" }}
+                      >
+                        <span className="flex items-center gap-2 text-slate-200 truncate">
+                          {row.status === "error"
+                            ? <span className="text-slate-500 shrink-0">
+                                <Icon name={isExpanded ? "ChevronDown" : "ChevronRight"} size={13} />
+                              </span>
+                            : <span style={{ width: 13, display: "inline-block" }} />
+                          }
+                          {row.name}
+                        </span>
+                        <span className={`inline-flex items-center gap-1.5 text-xs px-2 py-0.5 rounded-full w-fit font-medium ${s.cls}`}>
+                          <span className={s.icon === "Loader2" ? "animate-spin" : ""}>
+                            <Icon name={s.icon} size={13} />
+                          </span>
+                          {s.label}
+                        </span>
+                        <span className="text-slate-400">{fmtTime(row.createdAt)}</span>
+                        <span className="text-slate-400">{row.durationMs > 0 ? fmt(row.durationMs) : "—"}</span>
+                      </div>
+                      {isExpanded && row.errorDetails && (
+                        <div className="mx-4 mb-3 p-3 bg-red-950/40 border border-red-900/40 rounded-lg text-xs text-red-300 leading-relaxed"
+                             style={{ fontFamily: "monospace" }}>
+                          {row.errorDetails}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
